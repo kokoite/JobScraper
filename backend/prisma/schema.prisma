@@ -1,0 +1,406 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SourceType {
+  api
+  feed
+  scrape
+}
+
+enum EmploymentType {
+  full_time
+  part_time
+  contract
+  internship
+  temporary
+  freelance
+}
+
+enum WorkMode {
+  remote
+  hybrid
+  onsite
+}
+
+enum UserJobStateType {
+  saved
+  applied
+  deleted
+}
+
+enum ApplicationDraftStatus {
+  queued
+  ready
+  failed
+}
+
+enum ResumeTargetType {
+  job
+  role
+  search
+}
+
+enum ResumeImprovementStatus {
+  queued
+  running
+  completed
+  failed
+}
+
+enum NotificationChannel {
+  email
+  push
+  whatsapp
+}
+
+enum DeliveryStatus {
+  queued
+  sent
+  failed
+}
+
+enum SourceAdapterType {
+  greenhouse
+  lever
+  smartrecruiters
+  jsonld
+  generic_api
+  custom
+}
+
+enum IngestionRunScope {
+  source
+  group
+}
+
+enum IngestionRunStatus {
+  running
+  completed
+  failed
+}
+
+model User {
+  id                        String                     @id @default(cuid())
+  email                     String?                    @unique
+  phone                     String?
+  createdAt                 DateTime                   @default(now())
+  updatedAt                 DateTime                   @updatedAt
+  candidateProfile          CandidateProfile?
+  resumeVersions            ResumeVersion[]
+  roleTargets               RoleTarget[]
+  savedSearches             SavedSearch[]
+  matchResults              MatchResult[]
+  jobStates                 UserJobState[]
+  applicationDrafts         ApplicationAssistDraft[]
+  notificationLogs          NotificationLog[]
+  resumeImprovementContexts ResumeImprovementContext[]
+  resumeImprovementRuns     ResumeImprovementRun[]
+}
+
+model CandidateProfile {
+  id                 String     @id @default(cuid())
+  userId             String     @unique
+  preferredRoles     String[]
+  preferredLocations String[]
+  salaryMin          Int?
+  salaryCurrency     String?
+  workModes          WorkMode[]
+  mustHaveSkills     String[]
+  niceToHaveSkills   String[]
+  excludedCompanies  String[]
+  notificationPrefs  Json       @default("{}")
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+  user               User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model RoleTarget {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  role      String
+  location  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model SavedSearch {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  filters   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Company {
+  id             String                   @id @default(cuid())
+  name           String
+  slug           String                   @unique
+  websiteUrl     String?
+  careersPageUrl String?
+  isActive       Boolean                  @default(true)
+  metadata       Json                     @default("{}")
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  sources        JobSource[]
+  groups         CompanyGroupMembership[]
+
+  @@index([name])
+}
+
+model CompanyGroup {
+  id            String                   @id @default(cuid())
+  name          String
+  slug          String                   @unique
+  description   String?
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  memberships   CompanyGroupMembership[]
+  ingestionRuns IngestionRun[]
+
+  @@index([name])
+}
+
+model CompanyGroupMembership {
+  id        String       @id @default(cuid())
+  companyId String
+  groupId   String
+  createdAt DateTime     @default(now())
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  group     CompanyGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, groupId])
+  @@index([groupId, companyId])
+}
+
+model ResumeVersion {
+  id                     String                   @id @default(cuid())
+  userId                 String
+  version                Int
+  sourceUrl              String?
+  parsedData             Json?
+  improvementSuggestions Json?                    @default("[]")
+  isActive               Boolean                  @default(false)
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+  user                   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  applicationDrafts      ApplicationAssistDraft[]
+  improvementRuns        ResumeImprovementRun[]
+
+  @@unique([userId, version])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+model JobSource {
+  id               String              @id @default(cuid())
+  companyId        String?
+  name             String
+  sourceType       SourceType
+  adapterType      SourceAdapterType?
+  baseUrl          String
+  rateLimitPerMin  Int                 @default(60)
+  crawlIntervalMin Int                 @default(60)
+  parserVersion    String              @default("v1")
+  configOverrides  Json                @default("{}")
+  isEnabled        Boolean             @default(true)
+  lastCrawlAt      DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  company          Company?            @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  variants         JobPostingVariant[]
+  ingestionRuns    IngestionRun[]
+
+  @@unique([name, baseUrl])
+  @@index([companyId, isEnabled])
+  @@index([adapterType, isEnabled])
+}
+
+model IngestionRun {
+  id              String             @id @default(cuid())
+  scope           IngestionRunScope
+  status          IngestionRunStatus @default(running)
+  sourceId        String?
+  groupId         String?
+  dryRun          Boolean            @default(false)
+  maxJobs         Int?
+  startedAt       DateTime           @default(now())
+  endedAt         DateTime?
+  durationMs      Int?
+  totalExtracted  Int                @default(0)
+  consideredJobs  Int                @default(0)
+  validJobs       Int                @default(0)
+  skippedJobs     Int                @default(0)
+  processedJobs   Int                @default(0)
+  createdJobs     Int                @default(0)
+  updatedJobs     Int                @default(0)
+  createdVariants Int                @default(0)
+  errorMessage    String?
+  details         Json?
+  source          JobSource?         @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  group           CompanyGroup?      @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@index([scope, status, startedAt(sort: Desc)])
+  @@index([sourceId, startedAt(sort: Desc)])
+  @@index([groupId, startedAt(sort: Desc)])
+}
+
+model JobPostingCanonical {
+  id                 String                   @id @default(cuid())
+  canonicalKey       String                   @unique
+  title              String
+  company            String
+  location           String
+  salaryMin          Int?
+  salaryMax          Int?
+  salaryCurrency     String?
+  employmentType     EmploymentType?
+  workMode           WorkMode?
+  descriptionText    String
+  descriptionHtml    String?
+  descriptionPreview String
+  applyUrl           String
+  postedAt           DateTime?
+  firstSeenAt        DateTime                 @default(now())
+  lastSeenAt         DateTime                 @default(now())
+  isActive           Boolean                  @default(true)
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  variants           JobPostingVariant[]
+  matchResults       MatchResult[]
+  userStates         UserJobState[]
+  applicationDrafts  ApplicationAssistDraft[]
+  notificationLogs   NotificationLog[]
+
+  @@index([company, title])
+  @@index([isActive, lastSeenAt(sort: Desc)])
+}
+
+model JobPostingVariant {
+  id             String              @id @default(cuid())
+  canonicalJobId String
+  sourceId       String
+  sourceUrl      String
+  externalJobId  String?
+  rawPayload     Json
+  contentHash    String
+  fetchedAt      DateTime            @default(now())
+  canonicalJob   JobPostingCanonical @relation(fields: [canonicalJobId], references: [id], onDelete: Cascade)
+  source         JobSource           @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, contentHash])
+  @@index([canonicalJobId, fetchedAt(sort: Desc)])
+}
+
+model MatchResult {
+  id          String              @id @default(cuid())
+  userId      String
+  jobId       String
+  score       Decimal             @db.Decimal(5, 2)
+  reasonCodes String[]
+  reasonText  String
+  computedAt  DateTime            @default(now())
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job         JobPostingCanonical @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, jobId])
+  @@index([userId, score(sort: Desc)])
+}
+
+model UserJobState {
+  id        String              @id @default(cuid())
+  userId    String
+  jobId     String
+  state     UserJobStateType
+  notes     String?
+  changedAt DateTime            @default(now())
+  appliedAt DateTime?
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job       JobPostingCanonical @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, jobId])
+  @@index([userId, state, changedAt(sort: Desc)])
+}
+
+model ResumeImprovementContext {
+  id              String                 @id @default(cuid())
+  userId          String
+  targetType      ResumeTargetType
+  targetId        String
+  targetSnapshot  Json                   @default("{}")
+  createdAt       DateTime               @default(now())
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  improvementRuns ResumeImprovementRun[]
+
+  @@unique([userId, targetType, targetId])
+  @@index([targetType, targetId])
+}
+
+model ResumeImprovementRun {
+  id              String                   @id @default(cuid())
+  userId          String
+  resumeVersionId String
+  contextId       String
+  status          ResumeImprovementStatus  @default(queued)
+  suggestions     Json                     @default("[]")
+  scoreBefore     Decimal?                 @db.Decimal(5, 2)
+  scoreAfter      Decimal?                 @db.Decimal(5, 2)
+  errorMessage    String?
+  createdAt       DateTime                 @default(now())
+  completedAt     DateTime?
+  user            User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeVersion   ResumeVersion            @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+  context         ResumeImprovementContext @relation(fields: [contextId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([contextId, createdAt(sort: Desc)])
+}
+
+model ApplicationAssistDraft {
+  id              String                 @id @default(cuid())
+  userId          String
+  jobId           String
+  resumeVersionId String
+  coverNote       String?
+  answers         Json?
+  checklist       Json?
+  status          ApplicationDraftStatus @default(queued)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job             JobPostingCanonical    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  resumeVersion   ResumeVersion          @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([jobId, createdAt(sort: Desc)])
+}
+
+model NotificationLog {
+  id                String              @id @default(cuid())
+  userId            String
+  jobId             String
+  channel           NotificationChannel
+  templateKey       String
+  dedupeKey         String              @unique
+  status            DeliveryStatus      @default(queued)
+  providerMessageId String?
+  errorMessage      String?
+  sentAt            DateTime?
+  createdAt         DateTime            @default(now())
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job               JobPostingCanonical @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+}
